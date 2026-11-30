@@ -44,7 +44,7 @@ tool_output_token_limit = 8000
 ################################################################################
 model_reasoning_effort = "xhigh"
 model_reasoning_summary = "detailed"
-model_verbosity = "medium"
+model_verbosity = "high"
 # friendly／pragmatic 已不選風格；none 拿掉內建 Personality 段落，回覆風格只看 AGENTS.md
 personality = "none"
 
