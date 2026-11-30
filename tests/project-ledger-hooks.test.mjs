@@ -449,7 +449,8 @@ test("repo-local ledger still stores provenance under user-level projects", asyn
     source: "startup",
   });
   const userLevelPath = path.join(home, ".codex", "projects", "repo", "sessions", "session-local-ledger.json");
-  assert.equal(JSON.parse(await fs.readFile(userLevelPath, "utf8")).events[0].ledgerPath, localLedger);
+  // Ledger identity is canonical across hooks; macOS tmpdir is itself a /var -> /private/var alias.
+  assert.equal(JSON.parse(await fs.readFile(userLevelPath, "utf8")).events[0].ledgerPath, await fs.realpath(localLedger));
   await assert.rejects(fs.access(path.join(repo, "docs", "codex", "sessions", "session-local-ledger.json")));
 });
 

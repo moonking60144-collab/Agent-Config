@@ -159,7 +159,7 @@ test("compact preserves session A while unrelated task B becomes newest", async 
   assert.match(context, /Continue A only\./, "SESSION_BINDING_ASSERT");
   assert.doesNotMatch(context, /Continue B only\./);
   const provenance = JSON.parse(await fs.readFile(path.join(home, ".codex/projects/repo/sessions/session-a.json"), "utf8"));
-  assert.equal(provenance.ledgerPath, older);
+  assert.equal(provenance.ledgerPath, await fs.realpath(older)); // Ledger identity is canonical across hooks.
   const fresh = readAdditionalContext(runHook(repo, home, { session_id: "new-session", source: "startup" }));
   assert.doesNotMatch(fresh, /Continue [AB] only\./);
   await fs.unlink(older);
