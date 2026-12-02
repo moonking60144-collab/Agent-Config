@@ -23,7 +23,7 @@ Process 選擇與授權依 AGENTS.md。已授權實作中的有限盤點由 Lite
 
 進入 Act 前，只讀取相關的設計參考：
 
-- [架構](references/architecture-preflight.md)：共享狀態／契約、權威、版本、並行與責任歸屬。
+- [架構](references/architecture-preflight.md)：共享狀態／契約、權威、版本、並行與責任歸屬。局部修改若只涉及是否另加相容或防護機制，參考其中的「方案與複雜度」即可。
 - [非同步異動](references/async-mutation-convergence.md)：不確定結果與持久化的結果收斂／恢復。
 - [互動效能](references/interaction-performance.md)：高頻／高密度 UI 或共享排程資源。
 

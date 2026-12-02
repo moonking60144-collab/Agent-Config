@@ -4,7 +4,7 @@
 
 ## 在 Act 前解決相關決策
 
-- **方案與複雜度：** 尚未定案且選擇會增加共享狀態、同步／恢復責任或抽象層時，對照能滿足相同硬性條件的簡單替代方案；比較呼叫端規則、ownership、失敗與維護成本，不只程式碼量。已定案且沒有新反證時不重開選型，不要求固定方案或 agent 數。
+- **方案與複雜度：** 原型沒有要保留的舊資料、舊用戶端或相容承諾時，直接改格式。驗收除錯日誌時，例如用一次逾時和一次 `403`，看遮去憑證後能否從紀錄分辨兩者。尚未定案且會增加共享狀態、同步／恢復責任或抽象層時，對照能滿足相同硬性條件的簡單替代方案；比較呼叫端規則、ownership、失敗與維護成本，不只程式碼量。已定案且沒有新反證時不重開選型，不要求固定方案或 agent 數。
 - **權威與生命週期：** canonical source 是誰；draft、committed、cached、persisted state 的 owner；原始 mutation、observer、completion、retry／rollback 各有何權限。區分 cache validity、live freshness、mutation safety 與 UI observability。
 - **契約與可達入口：** producer → shared contract → production consumers；UI、serializer、API、storage／preset round-trip；需要一致與 intentional divergence。能力擴張時檢查首次建立、尚無資料及既有資料入口，不只已存在物件的成功路徑。產品替換／退場依 [verification](verification.md) 的既有契約。
 - **參與範圍與失敗邊界：** 在既有權限與安全檢查內，依業務契約判定資料是否參與本次操作，再決定業務驗證與阻擋範圍。每個阻擋都應對應具體的失敗情境，在會造成該錯誤的操作前攔住，不阻塞與該風險無關的操作；例如，比對已載入的原文與草稿不必等待寫入鎖。已證實無關的資料不應阻擋有效項目；影響參與、去重或一致性的關鍵資料未知時，不能當成無關而略過。契約允許獨立成功的項目可隔離失敗並明示部分結果；有原子性或跨項目一致性要求時，不能用繼續處理弱化契約。
