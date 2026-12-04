@@ -9,8 +9,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const sourceFiles = [
   "scripts/deploy-claude.mjs", "scripts/claude-workflow.mjs", "claude/settings.json", "claude/CLAUDE.md",
-  "claude/hooks/check-traditional.mjs", "claude/hooks/lib/prose.mjs",
-  "claude/hooks/lib/vendor/markdown-it-15.0.3.mjs", "claude/hooks/lib/vendor/LICENSE.txt", "claude/hooks/resume-handoff.mjs",
+  "claude/hooks/resume-handoff.mjs",
 ];
 
 function run(script, args = [], input) {
@@ -46,14 +45,6 @@ async function fixture(t, { sourceEntrypoint = false } = {}) {
   };
 }
 
-function hookDecision(script, message, extra = {}) {
-  const result = run(script, [], JSON.stringify({ last_assistant_message: message, ...extra }));
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim() ? JSON.parse(result.stdout) : {};
-}
-
-const hookPaths = ["check-traditional.mjs"];
-
 test("Claude deployment preserves local settings, dependencies and repeatability", async (t) => {
   const { active, deploy } = await fixture(t);
   const result = deploy();
@@ -65,13 +56,8 @@ test("Claude deployment preserves local settings, dependencies and repeatability
   assert.equal(settings.permissions.defaultMode, "auto");
   assert.deepEqual(settings.permissions.allow, ["Read"]);
   assert.equal(settings.env.WORKFLOW_TEST_SENTINEL, "preserve");
-  assert.equal(settings.hooks.Stop[0].hooks.length, 2);
-  for (const name of hookPaths) {
-    const script = path.join(active, "hooks", name);
-    assert.deepEqual(settings.hooks.Stop[0].hooks[0].args, [script]);
-    assert.equal(hookDecision(script, "這是正體中文。", {}).decision, undefined);
-  }
-  for (const relative of ["CLAUDE.md", ...hookPaths.map(name => `hooks/${name}`), "hooks/lib/prose.mjs", "hooks/lib/vendor/markdown-it-15.0.3.mjs", "hooks/lib/vendor/LICENSE.txt"]) {
+  assert.deepEqual(settings.hooks.Stop.flatMap(group => group.hooks).map(hook => hook.args), [[path.join(active, "hooks", "guard-project-completion.mjs")]]);
+  for (const relative of ["CLAUDE.md", "hooks/resume-handoff.mjs"]) {
     assert.deepEqual(await fs.readFile(path.join(active, relative)), await fs.readFile(path.join(repoRoot, "claude", relative)));
   }
   const backups = await fs.readdir(path.join(active, "backups/deploy-claude"));
@@ -219,7 +205,7 @@ test("Handoff writer refuses without a host session or handoff text", async (t) 
 test("A missing Claude helper fails before publishing active settings", async (t) => {
   const { repo, active, deploy } = await fixture(t);
   const before = await fs.readFile(path.join(active, "settings.json"), "utf8");
-  await fs.rm(path.join(repo, "claude/hooks/lib/prose.mjs"));
+  await fs.rm(path.join(repo, "claude/hooks/resume-handoff.mjs"));
   const result = deploy();
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /ENOENT/);
@@ -235,77 +221,30 @@ test("Malformed Claude settings do not replace existing instructions", async (t)
   assert.equal(await fs.readFile(path.join(active, "CLAUDE.md"), "utf8"), "existing instructions\n");
 });
 
-const tick = String.fromCharCode(96);
-const t3 = tick.repeat(3);
-const t4 = tick.repeat(4);
-const flagged = "简体，建議改成 12 支。";
-const fences = [
-  ["tilde outside backticks", ["~~~markdown", t3 + "text", flagged, t3, "~~~"], false],
-  ["backticks outside tildes", [t3 + "markdown", "~~~text", flagged, "~~~", t3], false],
-  ["shorter backticks are not a closing fence", [t4 + "markdown", t3, flagged, t3, t4], false],
-  ["shorter tildes are not a closing fence", ["~~~~markdown", "~~~", flagged, "~~~", "~~~~"], false],
-  ["closing fence cannot have an info string", [t3 + "text", t3 + "not-a-close", flagged, t3], false],
-  ["outside prose remains checked", [t3, "code", t3, flagged], true],
-  ["four-space list fence ends before prose", ["1. item", "", "    " + t3, "    " + flagged, "    " + t3, "", flagged], true],
-  ["four-space list fence protects code", ["1. item", "", "    " + t3, "    " + flagged, "    " + t3, "", "正常"], false],
-  ["lazy list paragraph retains the base of a following fence", ["1. item", "lazy continuation", "", "    " + t3 + "text", "   简体代码", "    " + t3, "", "正常"], false],
-  ["an empty bullet cannot interrupt running prose", ["Report", "*", "      " + flagged], true],
-  ["a setext underline ends the paragraph", ["Report", "-", "    ~~~text", "   " + flagged, "    ~~~"], true],
-  ["a reference-only list item has no lazy paragraph", ["- [docs]: /link", "Next paragraph", "", "    " + flagged], false],
-  ["text after a reference starts a real list paragraph", ["- [docs]: /link", "  note", "Next paragraph", "", "    " + flagged], true],
-  ["lazy paragraph text remains visible from its first character", ["1. item", "简體", "", "    " + t3, "   code", "    " + t3], true],
-  ["prose after a lazy list fence is still checked", ["1. item", "lazy", "", "    " + t3, "   code", "    " + t3, "", flagged], true],
-  ["dedented heading ends the list paragraph", ["1. item", "# Heading", "", "    " + t3, "   " + flagged, "    " + t3], true],
-  ["dedented thematic break ends the list paragraph", ["1. item", "***", "", "    " + t3, "   " + flagged, "    " + t3], true],
-  ["a quoted paragraph can continue after leaving a list", ["1. item", "> quote", "    " + flagged], true],
-  ["a blank ends an empty item before a top-level indented block", ["1. item", "-", "", "    " + t3 + "text", "   " + flagged, "    " + t3], true],
-  ["an empty item can contain an immediately following fence", ["1. item", "-", "    " + t3 + "text", "   " + flagged, "    " + t3], false],
-  ["a list heading cannot start a lazy paragraph", ["1. # Heading", "outside", "", "    " + t3, "   " + flagged, "    " + t3], true],
-  ["indented code does not open a top-level fence", ["    " + t3, "    " + flagged, "", flagged], true],
-  ["indented continuation of a paragraph is prose", ["Paragraph wrapped manually", "    " + flagged], true],
-  ["indented code after a blank line stays exempt", ["Paragraph", "", "    " + flagged], false],
-  ["longer closing fence is accepted", [t3, "code", t4, flagged], true],
-  ["closing whitespace is accepted", ["~~~text", "code", "  ~~~~ \t", flagged], true],
-  ["four-space indentation cannot close backticks", [t3 + "text", "    " + t3, flagged, t3], false],
-  ["four-space indentation cannot close tildes", ["~~~text", "    ~~~", flagged, "~~~"], false],
-  ["tab indentation cannot close a fence", [t3 + "text", "\t" + t3, flagged, t3], false],
-  ["three-space indentation can close a fence", [t3, "code", "   " + t3, flagged], true],
-  ["unclosed fence retains existing fail-open behavior", [t3 + "text", flagged], false],
-];
-for (const hook of hookPaths) {
-  for (const [name, lines, blocked] of fences) {
-    test(`${hook}: ${name}`, () => {
-      const result = hookDecision(path.join(repoRoot, "claude/hooks", hook), lines.join("\n"));
-      assert.equal(result.decision === "block", blocked, "PROSE_VISIBILITY: " + name);
-    });
-  }
-  test(`${hook}: stop continuation cannot loop`, () => {
-    const result = hookDecision(path.join(repoRoot, "claude/hooks", hook), flagged, { stop_hook_active: true });
-    assert.equal(result.decision, undefined);
-  });
-}
-
-test("Traditional hook accepts legitimate Traditional characters", () => {
-  const result = hookDecision(path.join(repoRoot, "claude/hooks/check-traditional.mjs"), "這個方案划算，但資金拮据。");
-  assert.equal(result.decision, undefined);
-});
-
-test("Claude sync retires the previous global evidence gate and preserves foreign hooks", async (t) => {
+test("Claude update retires both old Stop hooks and preserves personal and completion hooks", async (t) => {
   const { active, deploy } = await fixture(t, { sourceEntrypoint: true });
   const settingsPath = path.join(active, "settings.json");
   const settings = JSON.parse(await fs.readFile(settingsPath, "utf8"));
   const oldHook = { type: "command", command: "node", args: [path.join(active, "hooks/check-evidence.mjs")] };
   const foreign = { type: "command", command: "custom-review" };
   const oldCommand = { type: "command", command: `node "${oldHook.args[0]}"` };
-  settings.hooks = { Stop: [{ hooks: [oldHook, oldCommand, foreign] }] };
+  const traditionalPath = path.join(active, "hooks", "check-traditional.mjs");
+  const sameName = { type: "command", command: "node", args: [path.join(active, "personal", "check-traditional.mjs")] };
+  const language = { type: "command", command: "node", args: [traditionalPath] };
+  settings.hooks = { Stop: [{ hooks: [oldHook, oldCommand, language, sameName, foreign] }] };
   await fs.mkdir(path.dirname(oldHook.args[0]), { recursive: true });
   await fs.writeFile(oldHook.args[0], "legacy evidence sentinel\n");
+  await fs.writeFile(traditionalPath, "retired language hook\n");
   await fs.writeFile(settingsPath, JSON.stringify(settings));
   assert.equal(deploy().status, 0);
   const hooks = JSON.parse(await fs.readFile(settingsPath, "utf8")).hooks.Stop.flatMap((group) => group.hooks);
   assert.ok(hooks.some((hook) => hook.command === foreign.command));
   assert.ok(!hooks.some((hook) => hook.args?.includes(oldHook.args[0])));
   assert.ok(!hooks.some((hook) => hook.command === oldCommand.command));
+  assert.ok(!hooks.some(hook => hook.args?.includes(traditionalPath)));
+  assert.ok(hooks.some(hook => hook.args?.includes(sameName.args[0])));
+  assert.ok(hooks.some(hook => hook.args?.includes(path.join(active, "hooks", "guard-project-completion.mjs"))));
+  await assert.rejects(fs.access(traditionalPath), { code: "ENOENT" });
   await assert.rejects(fs.access(oldHook.args[0]), { code: "ENOENT" });
   const backupDir = path.join(active, "backups", "deploy-claude");
   const backups = (await fs.readdir(backupDir)).filter(name => name.startsWith(encodeURIComponent(path.join("hooks", "check-evidence.mjs")) + "."));
@@ -313,6 +252,8 @@ test("Claude sync retires the previous global evidence gate and preserves foreig
   assert.equal(await fs.readFile(path.join(backupDir, backups[0]), "utf8"), "legacy evidence sentinel\n");
   assert.equal(deploy().status, 0);
   await assert.rejects(fs.access(oldHook.args[0]), { code: "ENOENT" });
+  await assert.rejects(fs.access(traditionalPath), { code: "ENOENT" });
+  assert.deepEqual(JSON.parse(await fs.readFile(settingsPath, "utf8")).hooks.Stop.flatMap(g => g.hooks), hooks);
 });
 
 test("Windows backup JSON retires escaped paths before a cross-machine deployment", async (t) => {
@@ -328,6 +269,8 @@ test("Windows backup JSON retires escaped paths before a cross-machine deploymen
       { type: "command", shell: "powershell", command: `node --no-warnings ${script}` },
       { type: "command", shell: "powershell", command: `node --no-warnings '${script}'` },
       { type: "command", command: "node", args: [script.toUpperCase()] },
+      { type: "command", command: "node", args: [path.win32.join(targetDir, "hooks", "check-traditional.mjs").toUpperCase()] },
+      { type: "command", command: "node", args: ["__CLAUDE_STOP_HOOK_PATH__"] },
       foreign,
     ] }] },
   };
@@ -353,11 +296,11 @@ test("backup and deployment preserve foreign same-name hooks and managed argumen
   const { active, repo, deploy } = await fixture(t);
   const script = path.join(repoRoot, "scripts", "retire-claude-hooks.mjs");
   const home = path.dirname(active);
-  const foreign = { type: "command", command: "node", args: [path.join(home, "personal", "check-traditional.mjs"), "--verify"] };
-  const managed = { type: "command", command: process.platform === "win32" ? "NODE" : "node", args: ["--no-warnings", "--import=node:fs", "--", path.join(active, "hooks", "check-traditional.mjs"), "--flag"] };
+  const foreign = { type: "command", command: "node", args: [path.join(home, "personal", "guard-project-completion.mjs"), "--verify"] };
+  const managed = { type: "command", command: process.platform === "win32" ? "NODE" : "node", args: ["--no-warnings", "--import=node:fs", "--", path.join(active, "hooks", "guard-project-completion.mjs"), "--flag"] };
   const argumentOnly = { type: "command", command: "node", args: ["other-tool.mjs", ...managed.args] };
   const shellManaged = { type: "command", command: `node --no-lazy "${managed.args[3]}" --after` };
-  const normalized = { type: "command", command: "node", args: ["--no-lazy", "__CLAUDE_STOP_HOOK_PATH__", "--after"] };
+  const normalized = { type: "command", command: "node", args: ["--no-lazy", "__CLAUDE_COMPLETION_HOOK_PATH__", "--after"] };
   const input = { hooks: { Stop: [{ hooks: [foreign, managed, argumentOnly, shellManaged] }] } };
   const settings = path.join(repo, "claude", "settings.json");
   if (process.platform === "win32") {
@@ -373,7 +316,7 @@ test("backup and deployment preserve foreign same-name hooks and managed argumen
     await fs.writeFile(settings, result.stdout);
   }
   const backed = JSON.parse((await fs.readFile(settings, "utf8")).replace(/^\uFEFF/, ""));
-  assert.deepEqual(backed.hooks.Stop[0].hooks, [foreign, { ...managed, args: ["--no-warnings", "--import=node:fs", "--", "__CLAUDE_STOP_HOOK_PATH__", "--flag"] }, argumentOnly, normalized]);
+  assert.deepEqual(backed.hooks.Stop[0].hooks, [foreign, { ...managed, args: ["--no-warnings", "--import=node:fs", "--", "__CLAUDE_COMPLETION_HOOK_PATH__", "--flag"] }, argumentOnly, normalized]);
   // Deploy with the ordinary full template plus the exported Stop group.
   const template = JSON.parse(await fs.readFile(path.join(repoRoot, "claude/settings.json"), "utf8"));
   template.hooks.Stop = backed.hooks.Stop;
@@ -394,7 +337,7 @@ test("flagged Node hooks are retired or merged by their entry script", async (t)
   const { active, deploy } = await fixture(t, { sourceEntrypoint: true });
   const settingsPath = path.join(active, "settings.json");
   const retired = path.join(active, "hooks", "check-evidence.mjs");
-  const current = path.join(active, "hooks", "check-traditional.mjs");
+  const current = path.join(active, "hooks", "guard-project-completion.mjs");
   const node = (...args) => ({ type: "command", command: "node", args });
   const legacy = node("--no-warnings", retired);
   const shell = command => ({ type: "command", command });

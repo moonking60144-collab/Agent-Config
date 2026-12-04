@@ -119,7 +119,6 @@ export function managedHookPaths(targetDir) {
     __CLAUDE_PROVENANCE_HOOK_PATH__: "record-session-provenance.mjs",
     __CLAUDE_RESUME_HOOK_PATH__: "resume-project-ledger.mjs",
     __CLAUDE_COMPLETION_HOOK_PATH__: "guard-project-completion.mjs",
-    __CLAUDE_STOP_HOOK_PATH__: "check-traditional.mjs",
     __CLAUDE_HANDOFF_HOOK_PATH__: "resume-handoff.mjs",
   }).map(([token, name]) => [token, hookPlatform(targetDir).join(targetDir, "hooks", name)]));
 }
@@ -237,6 +236,8 @@ export function removeRetiredClaudeHooks(hooks, targetDir) {
   const retired = new Set([
     `${targetDir.replace(/[\\/]$/, "")}/hooks/check-evidence.mjs`,
     "__USERPROFILE__/.claude/hooks/check-evidence.mjs", "__CLAUDE_EVIDENCE_HOOK_PATH__",
+    hookPlatform(targetDir).join(targetDir, "hooks", "check-traditional.mjs"),
+    "__USERPROFILE__/.claude/hooks/check-traditional.mjs", "__CLAUDE_STOP_HOOK_PATH__",
   ].map(normalize));
   return Object.fromEntries(Object.entries(hooks ?? {}).map(([event, groups]) => [event,
     groups.map((group) => ({ ...group, hooks: group.hooks.filter((hook) =>

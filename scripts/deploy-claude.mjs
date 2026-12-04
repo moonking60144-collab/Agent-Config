@@ -18,9 +18,8 @@ if (!/^\d+$/.test(backupRetentionRaw ?? "")) {
 const backupRetention = Number.parseInt(backupRetentionRaw, 10);
 const sourceDir = path.join(repoRoot, "claude");
 const targetDir = path.join(home, ".claude");
-const hookTarget = path.join(targetDir, "hooks", "check-traditional.mjs");
-const retiredHookTarget = path.join(targetDir, "hooks", "check-evidence.mjs");
-const directHookFiles = ["lib/vendor/markdown-it-15.0.3.mjs", "lib/vendor/LICENSE.txt", "lib/prose.mjs", "check-traditional.mjs", "resume-handoff.mjs"];
+const directHookFiles = ["resume-handoff.mjs"];
+const retiredHookTargets = ["check-evidence.mjs", "check-traditional.mjs", "lib/prose.mjs", "lib/vendor/markdown-it-15.0.3.mjs", "lib/vendor/LICENSE.txt"].map(name => path.join(targetDir, "hooks", name));
 const backupDir = path.join(targetDir, "backups", "deploy-claude");
 const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 
@@ -70,8 +69,6 @@ async function pruneBackups(fileName) {
   await Promise.all(backups.slice(backupRetention).map((entry) => fs.rm(path.join(backupDir, entry))));
 }
 
-await fs.mkdir(path.dirname(hookTarget), { recursive: true });
-
 const settingsTarget = path.join(targetDir, "settings.json");
 const instructionsTarget = path.join(targetDir, "CLAUDE.md");
 const [existing, template, instructions] = await Promise.all([
@@ -100,21 +97,19 @@ const merged = {
 delete merged.skipWorkflowUsageWarning;
 
 const managedFiles = [...hooks, ...workflow.files];
-const targets = [settingsTarget, instructionsTarget, retiredHookTarget, ...managedFiles.map((file) => file.target)];
+const targets = [settingsTarget, instructionsTarget, ...retiredHookTargets, ...managedFiles.map((file) => file.target)];
 await Promise.all(targets.map(backup));
 // Publish dependencies before enabling their hook registrations.
 for (const file of managedFiles) await atomicWrite(file.target, file.content);
 await atomicWrite(instructionsTarget, instructions);
 await atomicWrite(settingsTarget, `${JSON.stringify(merged, null, 2)}\n`);
 // Disable the old registration before removing its backed-up implementation.
-await fs.rm(retiredHookTarget, { force: true });
+for (const file of retiredHookTargets) await fs.rm(file, { force: true });
 await Promise.all(targets.map((target) => pruneBackups(backupKey(target))));
 
 process.stdout.write([
   `Claude settings deployed to ${settingsTarget}`,
   `Claude instructions deployed to ${instructionsTarget}`,
-  `Claude language Stop hook deployed to ${hookTarget}; retired evidence heuristic removed`,
-  `Claude hook helper deployed to ${path.join(targetDir, "hooks", "lib", "prose.mjs")}`,
   `Shared workflow deployed: ${workflow.skillNames.length} skills, 2 read-only agents, and Project lifecycle hooks`,
   `Claude workflow state: ${path.join(targetDir, "workflow", "projects")}`,
   `Claude backup retention: ${backupRetention === 0 ? "unlimited" : backupRetention}`,

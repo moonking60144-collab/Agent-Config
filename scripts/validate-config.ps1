@@ -476,7 +476,6 @@ $repoCodexDeployer = Join-Parts $RepoRoot 'scripts' 'deploy-codex.mjs'
 $repoCodexValidator = Join-Parts $RepoRoot 'scripts' 'validate-codex.mjs'
 $repoCodexEvalRunner = Join-Parts $RepoRoot 'scripts' 'run-codex-evals.mjs'
 $repoClaudeSettings = Join-Parts $RepoRoot 'claude' 'settings.json'
-$repoClaudeHook = Join-Parts $RepoRoot 'claude' 'hooks' 'check-traditional.mjs'
 $repoClaudeDeployer = Join-Parts $RepoRoot 'scripts' 'deploy-claude.mjs'
 $repoPowerShellFiles = @(
   (Join-Path $RepoRoot 'deploy.ps1'),
@@ -489,7 +488,6 @@ foreach($file in $repoPowerShellFiles){
   Test-Utf8Bom $file (Split-Path $file -Leaf)
   Test-PowerShellParse $file (Split-Path $file -Leaf)
 }
-Test-NodeParse $repoClaudeHook 'claude/hooks/check-traditional.mjs'
 Test-NodeParse $repoClaudeDeployer 'scripts/deploy-claude.mjs'
 Test-NodeParse $repoCodexDeployer 'scripts/deploy-codex.mjs'
 Test-NodeParse $repoCodexValidator 'scripts/validate-codex.mjs'
@@ -513,8 +511,7 @@ Info '[2/6] Repo template 邊界'
 Test-TextContains $repoCodexConfig @('__NPX_COMMAND__','__SYSTEM_ROOT__','__CODEX_TERMINAL_SHELL__') 'codex/config.toml'
 Test-TextContains $repoCodexConfig @('model_context_window = 372000','model_reasoning_effort = "xhigh"') 'codex/config.toml'
 Test-TextContains $repoCodexAgents @('# AGENTS.md - Codex 全域工作契約','## 3. 實作與授權邊界','## 4. Native skill routing','## 9. Memory') 'codex/AGENTS.md'
-Test-TextContains $repoClaudeSettings @('__CLAUDE_STOP_HOOK_PATH__') 'claude/settings.json'
-Test-TextContains $repoClaudeHook @('input.stop_hook_active === true') 'claude/hooks/check-traditional.mjs'
+Test-TextContains $repoClaudeSettings @('__CLAUDE_COMPLETION_HOOK_PATH__') 'claude/settings.json'
 Test-TextDoesNotContain $repoCodexConfig @('model_catalog_json','model_auto_compact_token_limit =','model_instructions_file','consolidation_model','extract_model','[agents.worker]') 'codex/config.toml'
 Test-TextDoesNotMatch $repoCodexConfig @('(?m)^\s*model\s*=','(?m)^\s*review_model\s*=') 'codex/config.toml'
 Write-Host ''
@@ -530,14 +527,12 @@ if($SkipActive){
   $activeCodexConfig = Join-Parts $homeDir '.codex' 'config.toml'
   $activeCodexAgents = Join-Parts $homeDir '.codex' 'AGENTS.md'
   $activeClaudeSettings = Join-Parts $homeDir '.claude' 'settings.json'
-  $activeClaudeHook = Join-Parts $homeDir '.claude' 'hooks' 'check-traditional.mjs'
 
   Info '[4/6] Active 設定展開狀態'
   Test-TomlParse $activeCodexConfig '~/.codex/config.toml'
   Test-CodexConfigSchema $activeCodexConfig '~/.codex/config.toml'
   Test-CodexFeatureLifecycle $activeCodexConfig '~/.codex/config.toml' -EnabledOnly
   Test-JsonParse $activeClaudeSettings '~/.claude/settings.json'
-  Test-NodeParse $activeClaudeHook '~/.claude/hooks/check-traditional.mjs'
   Test-TextDoesNotContain $activeCodexConfig @('__NPX_COMMAND__','__SYSTEM_ROOT__','__CODEX_TERMINAL_SHELL__') '~/.codex/config.toml'
   Test-TextDoesNotContain $activeCodexConfig @('model_catalog_json','model_auto_compact_token_limit =','model_instructions_file','consolidation_model','extract_model','[agents.worker]') '~/.codex/config.toml'
   Test-TextDoesNotMatch $activeCodexConfig @('(?m)^\s*review_model\s*=') '~/.codex/config.toml'

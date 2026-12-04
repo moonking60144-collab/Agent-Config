@@ -20,15 +20,6 @@
             "type": "command",
             "command": "node",
             "args": [
-              "__CLAUDE_STOP_HOOK_PATH__"
-            ],
-            "timeout": 20,
-            "statusMessage": "檢查繁體中文"
-          },
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
               "__CLAUDE_COMPLETION_HOOK_PATH__"
             ],
             "timeout": 20,
