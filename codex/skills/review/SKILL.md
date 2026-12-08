@@ -12,7 +12,7 @@ description: "適用於唯讀 review、審計、檢查、PR／diff／架構／�
 1. 確認模式與實際對象：uncommitted、branch/PR、system audit、re-review。沿本輪要求與已知路徑定位 checkout、base／snapshot；task cwd 不是唯一候選。Uncommitted 看實際 status、staged/unstaged diff 和相關新檔；PR 用 merge-base；system audit 依系統邊界。已指定目標可直接唯讀查看，不因目前 worktree 為空就要求使用者搬檔；仍有多個合理目標時才問。
 2. 讀 governing instructions 與現有模式，用 rg／symbol graph／test names 索引後追 caller → implementation → downstream。事故／根因調查依共用 verification 的因果定位方法反查來源；一般 diff review 不因此擴成全面事故調查。作者摘要與舊 finding 用來定位，不能代替實際程式與證據；廣義 audit 不得縮成只看 diff。
 3. 從 producer／contract 反查 consumers，包含 sibling/history/detail/admin/不同裝置入口；盤點依據與排除理由依 [verification](../agent-core-lite/references/verification.md)。Agent 自填的完整清單不是 discovery proof。
-4. 以需求與獨立 oracle 判斷行為；看實際輸入、輸出、狀態、I/O、副作用及 guards。共享架構／並發問題讀 architecture-preflight；符合 async 適用條件才讀 async-mutation-convergence；互動效能風險才讀 interaction-performance。
+4. 以需求與獨立 oracle 判斷行為；看實際輸入、輸出、狀態、I/O、副作用及 guards。診斷被擋的操作時，先說程式為何擋；只有業務依據支持時，才建議使用者補資料或改作業。共享架構／並發問題讀 architecture-preflight；符合 async 適用條件才讀 async-mutation-convergence；互動效能風險才讀 interaction-performance。
 5. 使用 shared verification contract 評估既有 checks、生成反例、故障敏感度與效能證據。可執行已授權的唯讀測試或隔離 fixtures；不因 Review 自動執行 mutation、部署、formatter --write、migration 或外部寫入。
 6. 分開記錄程式正確性、test discovery、實際 runner 結果、runtime 與未驗證邊界；artifact 存在／hash 正確不代表內容足以支持 claim。
 
