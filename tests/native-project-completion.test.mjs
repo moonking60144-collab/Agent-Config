@@ -68,6 +68,59 @@ async function fixture(t, runtime = "codex", repoName = "repo") {
 }
 
 for (const runtime of ["codex", "claude"]) {
+  test(`${runtime}: same stale receipt blocks closure without taking over an unrelated follow-up`, async (t) => {
+    const f = await fixture(t, runtime);
+    f.contract.verificationPolicy = { mode: "strict", reason: "Required for closure.", strictTriggers: ["explicit-contract"] };
+    delete f.contract.nativeVerification;
+    f.contract.requiredEvidence = [];
+    await f.save("complete");
+    const reference = await attachVerification(f.repo, f.sidecar);
+    f.contract.verification = reference;
+    f.contract.requiredEvidence = [{ id: "marker", status: "present", claim: "The fixture marker is healthy.",
+      claimScope: "local", evidenceClass: "unit", ...reference, verificationChecks: ["fixture-marker"] }];
+    await f.save("complete");
+    assert.equal(f.cli().valid, true);
+    f.hook("record-session-provenance.mjs", { ledger_path: f.ledger });
+    await fs.writeFile(path.join(f.repo, "verification-marker.txt"), "changed");
+    assert.equal(f.cli().valid, false);
+
+    const session = "native-session";
+    const transcript = path.join(f.root, runtime === "codex" ? `rollout-test-${session}.jsonl` : `${session}.jsonl`);
+    async function stop(id, prompt, reply, beforeStop) {
+      const timestamp = new Date().toISOString();
+      const messages = runtime === "codex" ? [
+        { type: "event_msg", timestamp, payload: { type: "task_started", turn_id: id } },
+        { type: "turn_context", timestamp, payload: { turn_id: id } },
+        { type: "response_item", timestamp, payload: { type: "message", role: "user", content: [{ type: "input_text", text: prompt }] } },
+      ] : [
+        { type: "user", timestamp, sessionId: session, promptId: id, message: { role: "user", content: prompt } },
+        { type: "user", timestamp, sessionId: session, promptId: id, message: { role: "user", content: [{ type: "tool_result", content: "Please close this project." }] } },
+      ];
+      await fs.appendFile(transcript, messages.map(m => JSON.stringify(m)).join("\n") + "\n");
+      if (beforeStop) await beforeStop();
+      return f.hook("guard-project-completion.mjs", { transcript_path: transcript,
+        ...(runtime === "codex" ? { turn_id: id } : { prompt_id: id }), last_assistant_message: reply });
+    }
+    const snapshot = () => Promise.all([f.ledger, f.sidecar, f.ledger.replace(/\.md$/, ".verification.json")].map(async file => {
+      const { mtimeNs, ctimeNs } = await fs.stat(file, { bigint: true });
+      return [mtimeNs, ctimeNs, await fs.readFile(file)];
+    }));
+    const before = await snapshot();
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const closure = await stop("close", "請幫我結案。", "我來處理。");
+    assert.equal(closure.decision, "block");
+    assert.match(closure.reason, /receipt is stale/i);
+    const followup = await stop("ask", "> 請結案。\n\n上一輪的報告：專案已結案。\n\n這個共用信箱到底是啥問題？",
+      "信箱移轉給 B 後，舊帳號 A 仍有資格用這個地址收登入驗證碼。");
+    assert.deepEqual(followup, { continue: true });
+    assert.deepEqual(await stop("hold", "先不要結案。請解釋信箱移轉。", "舊帳號仍能要求登入碼。"), { continue: true });
+    assert.deepEqual(await snapshot(), before, "the ledger, contract and receipt must not be touched");
+    await f.save("active");
+    const marked = await stop("write", "繼續處理。", "已處理。", () => f.save("complete"));
+    assert.equal(marked.decision, "block", "an actual completion write still requires valid evidence");
+    assert.match(marked.reason, /receipt is stale/i);
+  });
+
   test(`${runtime}: bound checkout survives another event cwd for resume and Stop`, async (t) => {
     const f = await fixture(t, runtime, ".dotfiles");
     const chat = path.join(f.root, "chat");
