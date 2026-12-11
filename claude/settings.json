@@ -71,6 +71,18 @@
             "statusMessage": "續接交接內容"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "__CLAUDE_COMPLETION_HOOK_PATH__"
+            ],
+            "timeout": 20
+          }
+        ]
       }
     ]
   }

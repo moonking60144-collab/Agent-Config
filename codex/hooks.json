@@ -35,6 +35,18 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"__CODEX_HOME__/hooks/guard-project-completion.mjs\"",
+            "commandWindows": "node \"__CODEX_HOME__/hooks/guard-project-completion.mjs\"",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

@@ -125,6 +125,7 @@ async function main() {
     cwd,
     scopeRoot: eventScope,
     ledgerPath,
+    ...(explicitBind ? { boundStatus: ledgers.find((item) => item.filePath === ledgerPath)?.status } : {}),
     instructionDiscoveryEvidence: "observed_standard_files_only",
     digests: {
       globalAgents: globalInstruction?.sha256 || null,

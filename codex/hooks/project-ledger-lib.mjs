@@ -232,7 +232,7 @@ export function sessionBindingPath(sessionId) {
   return path.join(projectsRoot, ".session-bindings", key + ".json");
 }
 
-async function findSessionBinding(sessionId) {
+export async function findSessionBinding(sessionId) {
   const index = sessionBindingPath(sessionId);
   if (!index) return null;
   const binding = await readSessionFile(index, sessionId);

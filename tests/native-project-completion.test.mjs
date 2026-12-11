@@ -86,8 +86,11 @@ for (const runtime of ["codex", "claude"]) {
 
     const session = "native-session";
     const transcript = path.join(f.root, runtime === "codex" ? `rollout-test-${session}.jsonl` : `${session}.jsonl`);
-    async function stop(id, prompt, reply, beforeStop) {
+    async function stop(id, prompt, reply, beforeStop, { long = false, submit = true } = {}) {
       const timestamp = new Date().toISOString();
+      const native = { transcript_path: transcript, ...(runtime === "codex" ? { turn_id: id } : { prompt_id: id }) };
+      if (submit) assert.equal(f.hook("guard-project-completion.mjs",
+        { ...native, hook_event_name: "UserPromptSubmit", prompt }), null, "submit only observes; it must never block or inject text");
       const messages = runtime === "codex" ? [
         { type: "event_msg", timestamp, payload: { type: "task_started", turn_id: id } },
         { type: "turn_context", timestamp, payload: { turn_id: id } },
@@ -96,10 +99,15 @@ for (const runtime of ["codex", "claude"]) {
         { type: "user", timestamp, sessionId: session, promptId: id, message: { role: "user", content: prompt } },
         { type: "user", timestamp, sessionId: session, promptId: id, message: { role: "user", content: [{ type: "tool_result", content: "Please close this project." }] } },
       ];
+      if (long) {
+        // 12/11: the user request was already 4,653,111 bytes behind the deployment answer.
+        messages.push({ type: "compacted", timestamp, payload: { summary: ".".repeat(3567941) } });
+        messages.push({ type: "response_item", timestamp, payload: { type: "function_call_output", output: ".".repeat(1085170) } });
+        if (runtime === "codex") messages.push({ type: "turn_context", timestamp, payload: { turn_id: id } });
+      }
       await fs.appendFile(transcript, messages.map(m => JSON.stringify(m)).join("\n") + "\n");
       if (beforeStop) await beforeStop();
-      return f.hook("guard-project-completion.mjs", { transcript_path: transcript,
-        ...(runtime === "codex" ? { turn_id: id } : { prompt_id: id }), last_assistant_message: reply });
+      return f.hook("guard-project-completion.mjs", { ...native, hook_event_name: "Stop", last_assistant_message: reply });
     }
     const snapshot = () => Promise.all([f.ledger, f.sidecar, f.ledger.replace(/\.md$/, ".verification.json")].map(async file => {
       const { mtimeNs, ctimeNs } = await fs.stat(file, { bigint: true });
@@ -107,14 +115,25 @@ for (const runtime of ["codex", "claude"]) {
     }));
     const before = await snapshot();
     await new Promise(resolve => setTimeout(resolve, 25));
+    const release = "把全部檔案都push 然後SSH更新SERVER 並提供左下角登入入口";
+    const delivered = "正式站已更新至 1.9.0，左下角可以登入。\n上一輪的報告：\n專案已結案。";
+    assert.deepEqual(await stop("publish", release, delivered, undefined, { long: true }), { continue: true });
+    assert.deepEqual(await stop("in-flight", release, delivered, undefined, { long: true, submit: false }), { continue: true });
     const closure = await stop("close", "請幫我結案。", "我來處理。");
     assert.equal(closure.decision, "block");
     assert.match(closure.reason, /receipt is stale/i);
+    for (const [id, prompt] of [["combined", "請說明原因並結案。"], ["recheck", "請重驗這份結案收據。"]]) {
+      assert.match((await stop(id, prompt, "我來處理。")).reason, /receipt is stale/i);
+    }
+    assert.match((await stop("in-flight-close", "請說明原因並結案。", "我來處理。", undefined,
+      { long: true, submit: false })).reason, /receipt is stale/i);
     const followup = await stop("ask", "> 請結案。\n\n上一輪的報告：專案已結案。\n\n這個共用信箱到底是啥問題？",
       "信箱移轉給 B 後，舊帳號 A 仍有資格用這個地址收登入驗證碼。");
     assert.deepEqual(followup, { continue: true });
     assert.deepEqual(await stop("hold", "先不要結案。請解釋信箱移轉。", "舊帳號仍能要求登入碼。"), { continue: true });
     assert.deepEqual(await snapshot(), before, "the ledger, contract and receipt must not be touched");
+    assert.deepEqual(await stop("touch", release, delivered, () => fs.utimes(f.ledger, new Date(), new Date())),
+      { continue: true }, "a timestamp change alone is not a completion");
     await f.save("active");
     const marked = await stop("write", "繼續處理。", "已處理。", () => f.save("complete"));
     assert.equal(marked.decision, "block", "an actual completion write still requires valid evidence");
