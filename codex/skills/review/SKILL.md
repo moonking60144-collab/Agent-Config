@@ -13,8 +13,7 @@ description: "適用於唯讀 review、審計、檢查、PR／diff／架構／�
 2. 讀 governing instructions 與現有模式，用 rg／symbol graph／test names 索引後追 caller → implementation → downstream。事故／根因調查依共用 verification 的因果定位方法反查來源；一般 diff review 不因此擴成全面事故調查。作者摘要與舊 finding 用來定位，不能代替實際程式與證據；廣義 audit 不得縮成只看 diff。
 3. 從 producer／contract 反查 consumers，包含 sibling/history/detail/admin/不同裝置入口；盤點依據與排除理由依 [verification](../agent-core-lite/references/verification.md)。Agent 自填的完整清單不是 discovery proof。
 4. 以需求與獨立 oracle 判斷行為；看實際輸入、輸出、狀態、I/O、副作用及 guards。診斷被擋的操作時，先說程式為何擋；只有業務依據支持時，才建議使用者補資料或改作業。共享架構／並發問題讀 architecture-preflight；符合 async 適用條件才讀 async-mutation-convergence；互動效能風險才讀 interaction-performance。
-5. 使用 shared verification contract 評估既有 checks、生成反例、故障敏感度與效能證據。可執行已授權的唯讀測試或隔離 fixtures；不因 Review 自動執行 mutation、部署、formatter --write、migration 或外部寫入。
-6. 分開記錄程式正確性、test discovery、實際 runner 結果、runtime 與未驗證邊界；artifact 存在／hash 正確不代表內容足以支持 claim。
+5. 依共用 verification 的「單一證據流程」核對既有檢查與受測版本。另一任務仍在修改時，結論限於審查當下的快照。只執行已授權的唯讀測試或隔離 fixtures；Review 不自動授權 mutation、部署、formatter --write、migration 或外部寫入。
 
 ## Finding 標準
 
@@ -31,18 +30,6 @@ P0 是 production/data/security 阻塞；P1 是常見路徑錯誤且無合理 wo
 Race、torn read、stale write、duplicate side effect、deadlock、supersession 與 recovery 主張必須有可達 timeline；無法構造時只列 hypothesis。測試失敗也要歸因；PR/re-review 不把無關既有環境問題算成本次回歸。
 
 PR/branch 只列本次引入與既有被放大；system audit 可列既有問題並標明。Re-review 檢查原 finding、修補直接回歸及同一失敗機制尚可達的相鄰路徑，不擴張無關 backlog。若同族缺口反覆出現，重建一次該契約的 producer／consumers 與狀態／事件順序，不逐條補完就宣稱整族閉合。合併同 root cause，不湊 finding 數量。
-
-## 證據審核
-
-[Verification contract](../agent-core-lite/references/verification.md) 是共同方法來源；Review 不擁有另一份 evidence checklist 或 completion implementation。
-
-特別核對：
-
-- Discovery 是否真能找出 diff 未提及的 consumer，動態入口是否有相應 trace／registration 證據。
-- Oracle 是否來自需求與權威契約，而非 mock 對實作選擇的重述；核心結果仍錯時是否也會通過。生成序列是否可重播，fault 是否真正到達目標 assertion。
-- Helper／unit 是否被冒稱跨邊界 proof；參考相同 producer/wrapper/consumer 的 composed execution。
-- 效能是否有可比較的負載、環境、原始樣本與 budget；功能綠燈不是效能證據。
-- Receipt 與目前 source/test snapshot 是否一致；實際 command、timeout、失敗及未知狀態是否如實呈現。另一 task 仍在修改時，結論綁定讀到的 snapshot，不宣稱後續版本已通過。
 
 ## 風險地圖
 

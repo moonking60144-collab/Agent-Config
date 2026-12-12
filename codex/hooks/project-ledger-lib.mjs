@@ -128,14 +128,17 @@ async function collectMarkdownFiles(root, depth = 0) {
   return files;
 }
 
-async function findLedgerRoots(cwd, scopeRoot) {
-  const roots = new Set([
+function checkoutLedgerRoots(cwd, scopeRoot) {
+  return new Set([
     path.join(cwd, ".codex", "ledgers"),
     path.join(cwd, "docs", "codex", "ledgers"),
     path.join(scopeRoot, ".codex", "ledgers"),
     path.join(scopeRoot, "docs", "codex", "ledgers"),
   ]);
+}
 
+async function findLedgerRoots(cwd, scopeRoot) {
+  const roots = checkoutLedgerRoots(cwd, scopeRoot);
   try {
     for (const entry of await fs.readdir(projectsRoot, { withFileTypes: true })) {
       if (entry.isDirectory()) roots.add(path.join(projectsRoot, entry.name, "ledgers"));
@@ -232,11 +235,11 @@ export function sessionBindingPath(sessionId) {
   return path.join(projectsRoot, ".session-bindings", key + ".json");
 }
 
-export async function findSessionBinding(sessionId) {
+export async function findSessionBinding(sessionId, searchLegacy = true) {
   const index = sessionBindingPath(sessionId);
   if (!index) return null;
   const binding = await readSessionFile(index, sessionId);
-  if (binding) return binding;
+  if (binding || !searchLegacy) return binding;
 
   // Older installs kept the explicit binding only in the checkout's session record.
   let directories;
@@ -257,13 +260,63 @@ export async function findSessionBinding(sessionId) {
   return matches.values().next().value ?? null;
 }
 
-export async function sessionLedgerContext(cwd, sessionId, explicitBind = false) {
-  const binding = explicitBind ? null : await findSessionBinding(sessionId);
+// Compare path components with the host's case and separator semantics.
+export function ledgerAliasBase(raw, file, base, paths = path) {
+  const suffix = paths.relative(base, file);
+  if (!suffix || paths.isAbsolute(suffix) || suffix.startsWith(".." + paths.sep)) return null;
+  let prefix = raw;
+  for (const part of suffix.split(paths.sep)) prefix = paths.dirname(prefix);
+  return paths.relative(paths.join(prefix, suffix), raw) === "" ? prefix : null;
+}
+
+// Mirror collectMarkdownFiles' directory depth and root policy without walking sibling tasks.
+export async function readBoundLedger(stored, cwd, boundScope) {
+  const resolvedCwd = await canonicalPath(cwd);
+  const scope = boundScope ? await canonicalPath(boundScope) : await findGitRoot(resolvedCwd) || resolvedCwd;
+  const raw = path.resolve(expandHome(stored));
+  if (!raw.toLowerCase().endsWith(".md")) return null;
+  const file = await canonicalPath(raw);
+  const roots = checkoutLedgerRoots(resolvedCwd, scope);
+  const projects = await canonicalPath(projectsRoot);
+  if (raw !== file) {
+    // A legacy path may use /var instead of /private/var. Only the prefix above
+    // the checkout or projects directory may differ, never the path inside it.
+    let aliasedBase = false;
+    for (const base of new Set([projects, resolvedCwd, scope])) {
+      const prefix = ledgerAliasBase(raw, file, base);
+      if (prefix && !path.relative(await canonicalPath(prefix), base)) { aliasedBase = true; break; }
+    }
+    if (!aliasedBase) return null;
+  }
+  const [project, dir] = path.relative(projects, file).split(path.sep);
+  if (project && project !== ".." && dir === "ledgers") roots.add(path.join(projects, project, dir));
+  const inside = [...roots].some(root => {
+    const rel = path.relative(root, file);
+    return rel && !path.isAbsolute(rel) && !rel.startsWith(".." + path.sep) && rel.split(path.sep).length <= 3;
+  });
+  if (!inside) return null;
+  try {
+    if (!(await fs.lstat(file)).isFile()) return null;
+    return await parseLedger(file, scope);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+export async function sessionLedgerContext(cwd, sessionId, { explicitBind = false, stop = false, submittedUnbound = false } = {}) {
+  // Submit has already looked for pre-index bindings. Always recheck the index for a mid-turn bind.
+  const binding = explicitBind ? null : await findSessionBinding(sessionId, !submittedUnbound);
   const bindingCwd = await canonicalPath(binding?.cwd ?? cwd);
-  const { scopeRoot, ledgers } = await findMatchingLedgers(bindingCwd, null, binding?.scopeRoot);
+  const scopeRoot = binding?.scopeRoot ? await canonicalPath(binding.scopeRoot) : await findGitRoot(bindingCwd) || bindingCwd;
   const provenance = await readSessionProvenance(scopeRoot, sessionId);
   const stored = binding?.ledgerPath ?? previousLedgerPath(provenance);
   const ledgerPath = stored ? await canonicalPath(stored) : null;
+  if (stop && (stored || !legacyCompletionBaseline(provenance))) {
+    const ledger = stored ? await readBoundLedger(stored, bindingCwd, scopeRoot) : null;
+    return { scopeRoot, ledgers: [], provenance, ledgerPath, ledger, bindingCwd };
+  }
+  const { ledgers } = await findMatchingLedgers(bindingCwd, null, scopeRoot);
   const ledger = ledgers.find((item) => item.filePath === ledgerPath) ?? null;
   return { scopeRoot, ledgers, provenance, ledgerPath, ledger, bindingCwd };
 }

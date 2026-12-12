@@ -5,9 +5,10 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { prepareClaudeWorkflow } from "../scripts/claude-workflow.mjs";
 import { attachVerification } from "./fixtures/verification-receipt.mjs";
+import { ledgerAliasBase } from "../codex/hooks/project-ledger-lib.mjs";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -51,8 +52,9 @@ async function fixture(t, runtime = "codex", repoName = "repo") {
     await fs.writeFile(ledger, `project_status: ${status}\nrepo_path: ${repo}\ncompletion_contract: ${sidecar}\n${extra}`);
     await fs.writeFile(sidecar, JSON.stringify(contract));
   }
-  function rawHook(name, extra = {}) {
-    return spawnSync(process.execPath, [path.join(hooks, name)], { cwd: repo, env, encoding: "utf8", timeout: 10000, input: JSON.stringify({ cwd: repo, session_id: "native-session", ...extra }) });
+  function rawHook(name, extra = {}, preload) {
+    const args = preload ? ["--import", pathToFileURL(preload).href] : [];
+    return spawnSync(process.execPath, [...args, path.join(hooks, name)], { cwd: repo, env, encoding: "utf8", timeout: 10000, input: JSON.stringify({ cwd: repo, session_id: "native-session", ...extra }) });
   }
   function hook(name, extra = {}) {
     const result = rawHook(name, extra);
@@ -66,6 +68,17 @@ async function fixture(t, runtime = "codex", repoName = "repo") {
   await save();
   return { root, repo, contract, save, hook, rawHook, cli, ledger, ledgerDir, sidecar };
 }
+
+test("Windows ledger aliases preserve identity across casing, not different files or directories", () => {
+  const win = path.win32;
+  const root = win.resolve("C:/Users/Demo/.codex/projects");
+  const file = win.join(root, "orders", "ledgers", "task.md");
+  assert.equal(ledgerAliasBase(file.toUpperCase(), file, root, win), root.toUpperCase());
+  assert.equal(ledgerAliasBase(file.replace("task.md", "other.md"), file, root, win), null);
+  assert.equal(ledgerAliasBase(file.replace("orders", "archive"), file, root, win), null);
+  assert.equal(ledgerAliasBase(file, file, "D:/projects", win), null);
+  assert.equal(ledgerAliasBase("/var/t/Orders/a.md", "/private/var/t/orders/a.md", "/private/var/t", path.posix), null);
+});
 
 for (const runtime of ["codex", "claude"]) {
   test(`${runtime}: same stale receipt blocks closure without taking over an unrelated follow-up`, async (t) => {
@@ -130,6 +143,13 @@ for (const runtime of ["codex", "claude"]) {
     const followup = await stop("ask", "> 請結案。\n\n上一輪的報告：專案已結案。\n\n這個共用信箱到底是啥問題？",
       "信箱移轉給 B 後，舊帳號 A 仍有資格用這個地址收登入驗證碼。");
     assert.deepEqual(followup, { continue: true });
+    for (const [id, prompt] of [["login", "這是新版登入入口，請重新驗證它。"], ["check", "左下角登入按鈕，核對一下它。"],
+      ["english", "Please close it."], ["mark", "Mark it."], ["ledger", "請核對一下 ledger。"]]) {
+      assert.deepEqual(await stop(id, prompt, delivered), { continue: true }, prompt);
+    }
+    assert.deepEqual(await stop("native-login", "新版登入入口，請重新驗證它。", delivered, undefined,
+      { submit: false, long: true }), { continue: true });
+    assert.match((await stop("mark-project", "Mark the project as complete.", "OK")).reason, /receipt is stale/i);
     assert.deepEqual(await stop("hold", "先不要結案。請解釋信箱移轉。", "舊帳號仍能要求登入碼。"), { continue: true });
     assert.deepEqual(await snapshot(), before, "the ledger, contract and receipt must not be touched");
     assert.deepEqual(await stop("touch", release, delivered, () => fs.utimes(f.ledger, new Date(), new Date())),
@@ -138,6 +158,71 @@ for (const runtime of ["codex", "claude"]) {
     const marked = await stop("write", "繼續處理。", "已處理。", () => f.save("complete"));
     assert.equal(marked.decision, "block", "an actual completion write still requires valid evidence");
     assert.match(marked.reason, /receipt is stale/i);
+  });
+
+  test(`${runtime}: ordinary Stop reads only the session ledger, including a bind after submit`, async (t) => {
+    const f = await fixture(t, runtime);
+    const guard = "guard-project-completion.mjs";
+    const preload = path.join(f.root, "trace.mjs");
+    await fs.writeFile(preload, [
+      'import { promises as fs } from "node:fs";',
+      'for (const op of ["readdir", "readFile"]) {',
+      '  const fn = fs[op];',
+      '  fs[op] = (file, ...args) => { process.stderr.write(op + ":" + file + "\\n"); return fn(file, ...args); };',
+      '}',
+    ].join("\n"));
+    await fs.writeFile(path.join(f.ledgerDir, "unrelated.md"), "project_status: active\nrepo_path: " + f.repo);
+    const submit = turn_id => f.hook(guard, { hook_event_name: "UserPromptSubmit", turn_id, prompt: "繼續處理。" });
+    function stop(turn_id) {
+      const run = f.rawHook(guard, { hook_event_name: "Stop", turn_id }, preload);
+      assert.equal(run.status, 0, run.stderr);
+      assert.doesNotMatch(run.stderr, /readdir:.*[\\/]projects(?:\r?\n|[\\/])|readdir:.*[\\/]ledgers|unrelated\.md/i, "STOP_MUST_NOT_SCAN");
+      return JSON.parse(run.stdout);
+    }
+    await f.save("active");
+    submit("unbound");
+    assert.deepEqual(stop("unbound"), { continue: true });
+    submit("bind");
+    f.hook("record-session-provenance.mjs", { ledger_path: f.ledger });
+    await fs.appendFile(path.join(f.repo, "config.mjs"), "// changed\n");
+    await f.save("complete");
+    assert.equal(stop("bind").decision, "block", "MID_TURN_BIND_MUST_BLOCK");
+    submit("bound");
+    assert.deepEqual(stop("bound"), { continue: true });
+  });
+
+  test(`${runtime}: a replaced bound ledger cannot redirect Stop to another file`, { skip: process.platform === "win32" }, async (t) => {
+    const f = await fixture(t, runtime);
+    await f.save("complete");
+    f.hook("record-session-provenance.mjs", { ledger_path: f.ledger });
+    const other = path.join(f.root, "outside.md");
+    await fs.rename(f.ledger, other);
+    await fs.symlink(other, f.ledger);
+    const result = f.hook("guard-project-completion.mjs");
+    assert.equal(result.continue, true);
+    assert.match(result.systemMessage, /could not resolve/);
+  });
+
+  test(`${runtime}: accept an alias above the project but reject redirected ledger directories`, { skip: process.platform === "win32" }, async (t) => {
+    const f = await fixture(t, runtime);
+    const projects = path.dirname(path.dirname(f.ledgerDir));
+    const alias = path.join(f.root, "alias");
+    await fs.symlink(projects, alias, "dir");
+    await f.save("complete");
+    f.hook("record-session-provenance.mjs", { ledger_path: f.ledger });
+    await fs.appendFile(path.join(f.repo, "config.mjs"), "// stale evidence\n");
+    const index = path.join(projects, ".session-bindings", digest("native-session") + ".json");
+    const binding = JSON.parse(await fs.readFile(index, "utf8"));
+    binding.ledgerPath = path.join(alias, path.relative(projects, f.ledger));
+    await fs.writeFile(index, JSON.stringify(binding));
+    assert.equal(f.hook("guard-project-completion.mjs").decision, "block", "ROOT_ALIAS_MUST_BLOCK");
+    const sibling = path.join(f.ledgerDir, "sibling");
+    await fs.mkdir(sibling);
+    await fs.copyFile(f.ledger, path.join(sibling, "task.md"));
+    await fs.symlink(sibling, path.join(f.ledgerDir, "redirect"), "dir");
+    binding.ledgerPath = path.join(f.ledgerDir, "redirect", "task.md");
+    await fs.writeFile(index, JSON.stringify(binding));
+    assert.match(f.hook("guard-project-completion.mjs").systemMessage, /could not resolve/);
   });
 
   test(`${runtime}: bound checkout survives another event cwd for resume and Stop`, async (t) => {

@@ -56,9 +56,10 @@ async function checkTrust(cwd) {
       const entry = msg.result.data[0];
       assert.deepEqual(entry.errors || [], []);
       const source = await fs.realpath(path.join(installed, "hooks.json"));
-      for (const [event, file] of [["sessionStart","record-session-provenance.mjs"], ["sessionStart","resume-project-ledger.mjs"], ["stop","guard-project-completion.mjs"]]) {
+      for (const [event, file] of [["sessionStart","record-session-provenance.mjs"], ["sessionStart","resume-project-ledger.mjs"],
+        ["userPromptSubmit","guard-project-completion.mjs"], ["stop","guard-project-completion.mjs"]]) {
         const hook = entry.hooks.find(h => h.eventName === event && h.source === "user" && h.command?.includes(file));
-        assert.ok(hook && hook.enabled && hook.trustStatus === "trusted" && hook.currentHash, "Review the installed hook in /hooks: " + file);
+        assert.ok(hook && hook.enabled && hook.trustStatus === "trusted" && hook.currentHash, "Review the installed hook in /hooks: " + event + " " + file);
         assert.equal(await fs.realpath(hook.sourcePath), source);
       }
       return;
@@ -122,6 +123,10 @@ async function exercise(stale) {
           if (!provenance) await delay(40);
         }
         assert.ok(provenance?.sessionId === thread && provenance.events.some(e => e.source === "startup"), "Native SessionStart provenance missing");
+        const snapshot = path.join(home, ".codex", "projects", ".session-bindings", sha(thread) + ".json.completion-turn");
+        const submitted = JSON.parse(await fs.readFile(snapshot, "utf8"));
+        assert.equal(submitted.requested, false, "Native UserPromptSubmit must observe the ordinary request");
+        assert.equal(submitted.ledgerPath, null, "Binding happens only after the first model request");
         const bind = spawnSync(process.execPath, [path.join(installed,"hooks","record-session-provenance.mjs")],
           { cwd, env, encoding:"utf8", timeout:15000, input:JSON.stringify({ session_id:thread, cwd, ledger_path:ledger }) });
         assert.equal(bind.status, 0, bind.stderr);
@@ -155,7 +160,7 @@ async function exercise(stale) {
     assert.equal(status.code,0,status.errors);
     assert.deepEqual(messages,stale ? ["host-smoke-1","host-smoke-2"] : ["host-smoke-1"], "HOST_MUST_ENFORCE_EVIDENCE");
     assert.equal(calls,messages.length);
-    console.log(JSON.stringify({ fixture:stale?"stale":"valid", trust:"trusted", nativeSessionStart:true, requests:calls, stop:stale?"blocked-and-continued":"accepted" }));
+    console.log(JSON.stringify({ fixture:stale?"stale":"valid", trust:"trusted", nativeSessionStart:true, nativeUserPromptSubmit:true, requests:calls, stop:stale?"blocked-and-continued":"accepted" }));
   } finally { server.closeAllConnections(); await new Promise(ok=>server.close(ok)); }
 }
 try {

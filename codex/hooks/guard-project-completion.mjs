@@ -6,7 +6,7 @@ import {
   canonicalPath,
   findSessionBinding,
   readBoundedRegularFile,
-  readField,
+  readBoundLedger,
   sessionBindingPath,
   boundedFileSha256,
   legacyCompletionBaseline,
@@ -33,8 +33,9 @@ function requestsCompletion(prompt) {
     .replace(/^\s*>[^\n]*|「[^」]*」|『[^』]*』|“[^”]*”|"[^"\n]*"/gm, " ")
     .replace(/(?:^|\n)\s*(?:舊報告|原文|上一輪(?:報告)?)[：:][^\n]*(?:\n(?!\s*\n)[^\n]+)*/g, " ")
     .replace(/\*\*/g, "").replace(/^\s*(?:[-*]|\d+[.)])\s+/gm, "");
-  const cn = /^(?:(?:請(?:幫我)?|麻煩(?:你)?|幫我|接著|直接|現在|這輪|正式|要|把|將|一起|也|再|就)\s*)*(?:(?:這個|這項|這份|本次|本輪|本)?(?:專案|任務|案件|工作|ledger)\s*)?(?:結案(?:收尾)?|收尾結案|標(?:記|示)?(?:成|為)?\s*(?:已完成|完成|complete)|(?:重新(?:驗收|驗證)|重驗|核對)(?:一下)?\s*(?:(?:這份|這個|目前的|本案的|先前的|該)?(?:結案(?:驗證)?(?:收據|證據)?|完成收據|專案收據|ledger|verification receipt)|它))(?:吧|了)?[。.!！]?$/iu;
-  const en = /^(?:please\s+)?(?:(?:close(?:\s+out)?|finali[sz]e|mark)\s+(?:(?:this|the|our)\s+)?(?:project|task|case|it)(?:\s+(?:as\s+)?(?:complete[d]?|done|closed))?|(?:recheck|revalidate|verify)\s+(?:(?:this|the|its|our)\s+)?(?:completion(?:\s+(?:receipt|evidence))?|verification receipt|ledger))[.!]?$/i;
+  // A pronoun or a generic request to inspect a ledger doesn't identify a closure.
+  const cn = /^(?:(?:請(?:幫我)?|麻煩(?:你)?|幫我|接著|直接|現在|這輪|正式|要|把|將|一起|也|再|就)\s*)*(?:(?:這個|這項|這份|本次|本輪|本)?(?:專案|任務|案件|工作|ledger)\s*)?(?:結案(?:收尾)?|收尾結案|標(?:記|示)?(?:成|為)?\s*(?:已完成|完成|complete)|(?:重新(?:驗收|驗證)|重驗|核對)(?:一下)?\s*(?:這份|這個|目前的|本案的|先前的|該)?(?:結案(?:驗證)?(?:收據|證據)?|完成收據|專案收據|verification receipt))(?:吧|了)?[。.!！]?$/iu;
+  const en = /^(?:please\s+)?(?:(?:close(?:\s+out)?|finali[sz]e)\s+(?:(?:this|the|our)\s+)?(?:project|task|case)|mark\s+(?:(?:this|the|our)\s+)?(?:project|task|case)\s+(?:as\s+)?(?:completed?|done|closed)|(?:recheck|revalidate|verify)\s+(?:(?:this|the|its|our)\s+)?(?:completion(?:\s+(?:receipt|evidence))?|verification receipt))[.!]?$/i;
   let requested = false;
   for (const part of own.split(/(?<=[。！？!?；;])|[\n，,]|(?:並且|並|然後|接著|但(?:是)?|\s+(?:and(?:\s+then)?|then|but)\s+)(?=\s*(?:請|幫我|直接|要|先|不|別|結案|收尾|重驗|重新|核對|把|將|close|finali[sz]e|mark|recheck|revalidate|verify|do\s+not|don't))/iu)) {
     const s = part.trim();
@@ -53,11 +54,8 @@ async function captureTurn(input) {
   if (typeof input.prompt !== "string") return;
   const at = Date.now(), binding = await findSessionBinding(input.session_id);
   const ledgerPath = binding?.ledgerPath ? await canonicalPath(binding.ledgerPath) : null;
-  let before = null;
-  if (ledgerPath) {
-    try { before = readField((await readBoundedRegularFile(ledgerPath)).toString("utf8"), "project_status")?.toLowerCase() ?? null; }
-    catch (e) { if (e.code !== "ENOENT") throw e; }
-  }
+  const before = ledgerPath ? (await readBoundLedger(binding.ledgerPath,
+    binding.cwd ?? input.cwd ?? process.cwd(), binding.scopeRoot))?.status ?? null : null;
   const dest = statePath(input.session_id), temp = dest + "." + randomUUID() + ".tmp";
   await mkdir(path.dirname(dest), { recursive: true });
   try {
@@ -127,18 +125,22 @@ async function nativeTurn(input) {
   return null;
 }
 
-async function checksCompletionThisTurn(input, ledger, provenance) {
+async function submittedTurn(input) {
   const key = turnKey(input);
-  // Direct validators and older hosts with no native turn envelope keep their explicit check.
-  if (!key && !input.transcript_path) return true;
+  if (!key && !input.transcript_path) return null;
   let captured;
   try { captured = await readState(statePath(input.session_id)); } catch { /* use native evidence */ }
-  const same = captured && (key ? captured.turn === key :
-    captured.turn == null && captured.transcript === input.transcript_path);
-  const turn = same ? captured : await nativeTurn(input);
-  if (turn?.requested) return true;
+  return captured && (key ? captured.turn === key :
+    captured.turn == null && captured.transcript === input.transcript_path) ? captured : null;
+}
+
+async function checksCompletionThisTurn(input, ledger, provenance, captured) {
+  // Direct validators and older hosts with no native turn envelope keep their explicit check.
+  if (!turnKey(input) && !input.transcript_path) return true;
+  const turn = captured ?? await nativeTurn(input);
+  if (turn?.requested && (!captured?.ledgerPath || captured.ledgerPath === ledger.filePath)) return true;
   if (!Number.isFinite(turn?.at) || turn.at > Date.now()) return false;
-  if (same && captured.ledgerPath === ledger.filePath && captured.before)
+  if (captured?.ledgerPath === ledger.filePath && captured.before)
     return captured.before !== "complete";
   // A ledger first bound after submit also has an observed starting status.
   const bound = provenance?.events?.find(e => e.ledgerPath === ledger.filePath && e.boundStatus && Date.parse(e.recordedAt) >= turn.at);
@@ -157,8 +159,9 @@ async function main() {
   }
   if (input.stop_hook_active === true) return continueTurn();
 
+  const captured = await submittedTurn(input);
   const { scopeRoot, ledgers, provenance, ledgerPath, ledger } =
-    await sessionLedgerContext(input.cwd || process.cwd(), input.session_id);
+    await sessionLedgerContext(input.cwd || process.cwd(), input.session_id, { stop: true, submittedUnbound: captured?.ledgerPath === null });
   if (!ledger) {
     if (ledgerPath) return continueTurn(`Project completion guard could not resolve the session-bound ledger: ${ledgerPath}`);
     const legacy = legacyCompletionBaseline(provenance);
@@ -170,7 +173,7 @@ async function main() {
     return continueTurn();
   }
   if (ledger.status !== "complete") return continueTurn();
-  if (!await checksCompletionThisTurn(input, ledger, provenance)) return continueTurn();
+  if (!await checksCompletionThisTurn(input, ledger, provenance, captured)) return continueTurn();
 
   // A checkout can host several independent tasks. Only an explicit binding assigns this Stop.
   const strictPaths = [...(provenance?.strictLedgerPaths ?? []),

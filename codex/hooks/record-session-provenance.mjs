@@ -95,7 +95,7 @@ async function main() {
   const cwd = path.resolve(input.cwd || process.cwd());
   const explicitBind = Object.hasOwn(input, "ledger_path");
   const { scopeRoot, ledgers, bindingCwd, provenance: previous, ledgerPath: storedPath } =
-    await sessionLedgerContext(cwd, input.session_id, explicitBind);
+    await sessionLedgerContext(cwd, input.session_id, { explicitBind });
   const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
   const filePath = sessionProvenancePath(scopeRoot, input.session_id);
   if (!filePath) return;
